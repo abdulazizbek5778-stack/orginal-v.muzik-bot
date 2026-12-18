@@ -16,6 +16,17 @@ class Config:
     db_path: str
     cache_ttl_seconds: int
     results_per_page: int
+    admin_ids: tuple[int, ...] = ()
+
+
+def _parse_admin_ids() -> tuple[int, ...]:
+    raw = os.getenv("ADMIN_IDS", "") or os.getenv("ADMIN_ID", "")
+    ids: list[int] = []
+    for part in raw.split(","):
+        p = part.strip()
+        if p.isdigit():
+            ids.append(int(p))
+    return tuple(dict.fromkeys(ids))
 
 
 def load_config() -> Config:
@@ -32,4 +43,5 @@ def load_config() -> Config:
         db_path=os.getenv("DB_PATH", "bot_database.db").strip(),
         cache_ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "600")),  # 10 daqiqa
         results_per_page=max(5, min(10, int(os.getenv("RESULTS_PER_PAGE", "6")))),
+        admin_ids=_parse_admin_ids(),
     )

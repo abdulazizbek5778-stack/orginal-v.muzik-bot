@@ -1,8 +1,15 @@
 import html
+import logging
+import shutil
+import tempfile
+from pathlib import Path
+
 from aiogram import Router, F
+from aiogram.enums import ChatAction
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, FSInputFile
 
 from database import Database
 from keyboards import (
@@ -14,7 +21,9 @@ from keyboards import (
     custom_track_keyboard,
 )
 from locales import t, SUPPORTED_LANGUAGES
+from services.karaoke import make_karaoke, KaraokeError, KARAOKE_AVAILABLE
 
+logger = logging.getLogger(__name__)
 router = Router()
 
 # Barcha tillardagi menyu tugmalari matnlari
@@ -211,7 +220,11 @@ async def show_library(message: Message, state: FSMContext, db: Database) -> Non
 async def library_more(callback: CallbackQuery, db: Database) -> None:
     """Saqlangan musiqalarning keyingi sahifasini ko'rsatadi."""
     lang = await db.get_user_language(callback.from_user.id) or "uz"
-    offset = int(callback.data.split(":", 1)[1])
+    try:
+        offset = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
     tracks, total = await db.get_custom_tracks(limit=8, offset=offset)
     if not tracks:
         await callback.answer(t(lang, "no_more_results"), show_alert=True)
@@ -227,7 +240,11 @@ async def library_more(callback: CallbackQuery, db: Database) -> None:
 async def library_play(callback: CallbackQuery, db: Database) -> None:
     """Saqlangan musiqani chatning o'zida audio qilib yuboradi."""
     lang = await db.get_user_language(callback.from_user.id) or "uz"
-    track_id = int(callback.data.split(":", 1)[1])
+    try:
+        track_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
     tr = await db.get_custom_track(track_id)
     if not tr:
         await callback.answer(t(lang, "no_more_results"), show_alert=True)
@@ -244,14 +261,89 @@ async def library_play(callback: CallbackQuery, db: Database) -> None:
     await callback.answer()
 
 
+@router.callback_query(F.data.startswith("lib_karaoke:"))
+async def library_karaoke(callback: CallbackQuery, db: Database) -> None:
+    """Kutubxonadagi saqlangan musiqadan Karaoke yaratib beradi."""
+    lang = await db.get_user_language(callback.from_user.id) or "uz"
+    if not KARAOKE_AVAILABLE:
+        await callback.answer(t(lang, "karaoke_error"), show_alert=True)
+        return
+
+    try:
+        track_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
+
+    tr = await db.get_custom_track(track_id)
+    if not tr:
+        await callback.answer(t(lang, "no_more_results"), show_alert=True)
+        return
+
+    await callback.answer("🎤")
+    status = await callback.message.answer(
+        t(
+            lang,
+            "karaoke_loading",
+            artist=html.escape(tr["artist"]),
+            title=html.escape(tr["title"]),
+        )
+    )
+
+    src_tmp = tempfile.mkdtemp(prefix="vmuzik_libsrc_")
+    karaoke_tmp: str | None = None
+    try:
+        await callback.message.bot.send_chat_action(
+            callback.message.chat.id, ChatAction.UPLOAD_VOICE
+        )
+        tg_file = await callback.message.bot.get_file(tr["file_id"])
+        src_path = Path(src_tmp) / f"lib_{track_id}.mp3"
+        await callback.message.bot.download_file(tg_file.file_path, destination=src_path)
+
+        instrumental, _, karaoke_tmp = await make_karaoke(src_path)
+        await callback.message.answer_audio(
+            audio=FSInputFile(instrumental),
+            title=f"{tr['title']} (Karaoke)",
+            performer=tr["artist"],
+            caption=t(
+                lang,
+                "karaoke_caption",
+                title=html.escape(tr["title"]),
+                artist=html.escape(tr["artist"]),
+            ),
+            request_timeout=300,
+        )
+        try:
+            await status.delete()
+        except TelegramBadRequest:
+            pass
+    except (KaraokeError, Exception) as exc:
+        logger.warning("Library karaoke xatosi: %s", exc)
+        try:
+            await status.edit_text(t(lang, "karaoke_error"))
+        except TelegramBadRequest:
+            pass
+    finally:
+        shutil.rmtree(src_tmp, ignore_errors=True)
+        if karaoke_tmp:
+            shutil.rmtree(karaoke_tmp, ignore_errors=True)
+
+
 @router.callback_query(F.data.startswith("lib_del:"))
 async def library_delete(callback: CallbackQuery, db: Database) -> None:
     """Foydalanuvchi o'zi qo'shgan musiqani bazadan o'chiradi."""
     lang = await db.get_user_language(callback.from_user.id) or "uz"
-    track_id = int(callback.data.split(":", 1)[1])
+    try:
+        track_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
     deleted = await db.delete_custom_track(track_id, callback.from_user.id)
     if deleted:
-        await callback.message.delete()
+        try:
+            await callback.message.delete()
+        except TelegramBadRequest:
+            pass
         await callback.answer(t(lang, "deleted_ok"), show_alert=True)
     else:
         await callback.answer(t(lang, "error_unknown"), show_alert=True)

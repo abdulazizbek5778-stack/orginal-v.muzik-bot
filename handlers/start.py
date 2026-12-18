@@ -1,9 +1,11 @@
 import html
 from aiogram import Router, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
+from config import Config
 from database import Database
 from keyboards import language_keyboard, main_menu_keyboard
 from locales import t, SUPPORTED_LANGUAGES
@@ -52,7 +54,7 @@ async def cmd_language(message: Message, state: FSMContext, db: Database) -> Non
 
 @router.message(Command("help"))
 @router.message(F.text.in_(HELP_BUTTON_TEXTS))
-async def cmd_help(message: Message, state: FSMContext, db: Database) -> None:
+async def cmd_help(message: Message, state: FSMContext, db: Database, config: Config) -> None:
     """/help buyrug'i yoki ℹ️ Yordam tugmasi: tanlangan tilda yordam xabarini ko'rsatadi."""
     await state.clear()
     lang = await db.get_user_language(message.from_user.id)
@@ -62,7 +64,91 @@ async def cmd_help(message: Message, state: FSMContext, db: Database) -> None:
             reply_markup=language_keyboard(),
         )
         return
-    await message.answer(t(lang, "help"), reply_markup=main_menu_keyboard(lang))
+    help_text = t(lang, "help")
+    if message.from_user.id in config.admin_ids:
+        help_text += "\n\n👑 <b>Admin:</b> /stats — Bot statistikasi"
+    await message.answer(help_text, reply_markup=main_menu_keyboard(lang))
+
+
+def _format_stats_text(stats: dict) -> str:
+    """Admin uchun chiroyli foydalanuvchilar statistikasi matnini tayyorlaydi."""
+    lc = stats["lang_counts"]
+    lines = [
+        "📊 <b>BOT STATISTIKASI</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"👥 <b>Jami kirgan odamlar:</b> <code>{stats['total_users']}</code> ta",
+        f"🆕 <b>Bugun yangi kirganlar:</b> <code>{stats['new_today']}</code> ta",
+        f"🔥 <b>Bugun faol (kirgan)lar:</b> <code>{stats['active_today']}</code> ta",
+        f"📅 <b>Oxirgi 7 kunda faol:</b> <code>{stats['active_7d']}</code> ta",
+        "",
+        f"⚡ <b>Jami so'rovlar:</b> <code>{stats['total_requests']}</code> ta",
+        f"🎵 <b>Keshlangan musiqalar:</b> <code>{stats['cached_tracks']}</code> ta",
+        f"🎼 <b>Saqlangan kutubxona:</b> <code>{stats['custom_tracks']}</code> ta",
+        "",
+        (
+            f"🌐 <b>Tillar:</b> 🇺🇿 {lc['uz']}  •  "
+            f"🇷🇺 {lc['ru']}  •  🇬🇧 {lc['en']}"
+            + (f"  •  ❓ {lc['unset']}" if lc["unset"] else "")
+        ),
+    ]
+
+    recent = stats.get("recent_users") or []
+    if recent:
+        lines.append("")
+        lines.append("🕒 <b>Oxirgi kirganlar:</b>")
+        for i, u in enumerate(recent, start=1):
+            name = html.escape(u["first_name"] or f"User {u['user_id']}")
+            uname = f" (@{html.escape(u['username'])})" if u.get("username") else ""
+            reqs = u.get("requests_count", 0)
+            lines.append(
+                f"{i}. <b>{name}</b>{uname} — <code>{u['user_id']}</code> ({reqs} ta)"
+            )
+
+    return "\n".join(lines)
+
+
+def _stats_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 Yangilash", callback_data="stats_refresh")],
+        [InlineKeyboardButton(text="🏠 Bosh menyu", callback_data="main_menu")],
+    ])
+
+
+@router.message(Command("stats", "stat", "admin"))
+async def cmd_stats(
+    message: Message,
+    state: FSMContext,
+    db: Database,
+    config: Config,
+) -> None:
+    """Admin uchun botga nechta odam kirganini ko'rsatadi."""
+    await state.clear()
+    if message.from_user.id not in config.admin_ids:
+        await message.answer("⛔ Bu bo'lim faqat bot admini uchun.")
+        return
+    stats = await db.get_stats()
+    await message.answer(_format_stats_text(stats), reply_markup=_stats_keyboard())
+
+
+@router.callback_query(F.data == "stats_refresh")
+async def cb_stats_refresh(
+    callback: CallbackQuery,
+    db: Database,
+    config: Config,
+) -> None:
+    """Statistikani jonli yangilaydi."""
+    if callback.from_user.id not in config.admin_ids:
+        await callback.answer("⛔ Faqat admin uchun", show_alert=True)
+        return
+    stats = await db.get_stats()
+    try:
+        await callback.message.edit_text(
+            _format_stats_text(stats),
+            reply_markup=_stats_keyboard(),
+        )
+    except TelegramBadRequest:
+        pass
+    await callback.answer("✅ Yangilandi")
 
 
 @router.message(F.text.in_(SEARCH_BUTTON_TEXTS))

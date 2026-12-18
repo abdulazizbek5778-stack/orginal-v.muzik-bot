@@ -21,44 +21,82 @@ def tracks_keyboard(
     start_idx: int,
     lang: str,
     search_id: str,
-    has_more: bool,
-    next_offset: int,
+    offset: int,
+    per_page: int,
+    total: int,
+    video_uid: str | None = None,
 ) -> InlineKeyboardMarkup:
     """
-    Qidiruv natijalari uchun 2 ustunli 'Tinglash' tugmalari,
-    pastda 'Yana variantlar' va 'Bosh menyu' tugmalari.
+    Zamonaviy ixcham tugmalar (Instagram bot uslubida):
+    - [ 1 ] [ 2 ] [ 3 ] [ 4 ] [ 5 ] raqamli tezkor tugmalar
+    - [ 🎞 Video ] (havola bo'lsa) va [ 📦 Barchasi ]
+    - Sahifalash [ ⬅️ Oldingi ] [ 📄 1/4 ] [ Keyingi ➡️ ]
     """
     rows: list[list[InlineKeyboardButton]] = []
-    current_row: list[InlineKeyboardButton] = []
 
-    for i, track in enumerate(tracks, start=start_idx):
-        short_title = track.title if len(track.title) <= 15 else track.title[:13] + ".."
-        btn_text = t(lang, "btn_listen", idx=i, title=short_title)
-        current_row.append(
+    # 1..5 raqamli tugmalar qatori (ko'pi bilan 5 ta bitta qatorda)
+    num_row: list[InlineKeyboardButton] = []
+    for i, _track in enumerate(tracks, start=start_idx):
+        num_row.append(
             InlineKeyboardButton(
-                text=btn_text,
+                text=str(i),
                 callback_data=f"listen:{search_id}:{i - 1}",
             )
         )
-        if len(current_row) == 2:
-            rows.append(current_row)
-            current_row = []
+        if len(num_row) == 5:
+            rows.append(num_row)
+            num_row = []
+    if num_row:
+        rows.append(num_row)
 
-    if current_row:
-        rows.append(current_row)
-
-    footer: list[InlineKeyboardButton] = []
-    if has_more:
-        footer.append(
+    action_row: list[InlineKeyboardButton] = []
+    if video_uid:
+        action_row.append(
             InlineKeyboardButton(
-                text=t(lang, "btn_more"),
-                callback_data=f"more:{search_id}:{next_offset}",
+                text="🎞 Video",
+                callback_data=f"lnk_video:{video_uid}",
             )
         )
-    footer.append(
+    if len(tracks) > 1:
+        action_row.append(
+            InlineKeyboardButton(
+                text=t(lang, "btn_download_all", count=len(tracks)),
+                callback_data=f"dl_all:{search_id}:{offset}",
+            )
+        )
+    if action_row:
+        rows.append(action_row)
+
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    current_page = (offset // per_page) + 1
+    if total_pages > 1:
+        nav_row: list[InlineKeyboardButton] = []
+        if offset > 0:
+            prev_offset = max(0, offset - per_page)
+            nav_row.append(
+                InlineKeyboardButton(
+                    text=t(lang, "btn_prev"),
+                    callback_data=f"page:{search_id}:{prev_offset}",
+                )
+            )
+        nav_row.append(
+            InlineKeyboardButton(
+                text=f"📄 {current_page}/{total_pages}",
+                callback_data="noop",
+            )
+        )
+        if offset + len(tracks) < total:
+            nav_row.append(
+                InlineKeyboardButton(
+                    text=t(lang, "btn_next"),
+                    callback_data=f"page:{search_id}:{offset + per_page}",
+                )
+            )
+        rows.append(nav_row)
+
+    rows.append([
         InlineKeyboardButton(text=t(lang, "btn_main_menu"), callback_data="main_menu")
-    )
-    rows.append(footer)
+    ])
 
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -66,9 +104,19 @@ def tracks_keyboard(
 def audio_player_keyboard(
     lang: str, search_id: str, track_idx: int
 ) -> InlineKeyboardMarkup:
-    """Yuborilgan audio ostidagi boshqaruv tugmalari."""
+    """Yuborilgan audio ostidagi zamonaviy boshqaruv tugmalari."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_karaoke"),
+                    callback_data=f"karaoke:{search_id}:{track_idx}",
+                ),
+                InlineKeyboardButton(
+                    text=t(lang, "btn_artist_tracks"),
+                    callback_data=f"artist:{search_id}:{track_idx}",
+                ),
+            ],
             [
                 InlineKeyboardButton(
                     text=t(lang, "btn_replay"),
@@ -78,7 +126,7 @@ def audio_player_keyboard(
                     text=t(lang, "btn_main_menu"),
                     callback_data="main_menu",
                 ),
-            ]
+            ],
         ]
     )
 
@@ -148,6 +196,14 @@ def custom_track_keyboard(
     track_id: int, can_delete: bool, lang: str
 ) -> InlineKeyboardMarkup:
     """Saqlangan audio ostidagi tugmalar."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(
+                text=t(lang, "btn_karaoke"),
+                callback_data=f"lib_karaoke:{track_id}",
+            )
+        ]
+    ]
     row: list[InlineKeyboardButton] = []
     if can_delete:
         row.append(
@@ -159,4 +215,5 @@ def custom_track_keyboard(
     row.append(
         InlineKeyboardButton(text=t(lang, "btn_main_menu"), callback_data="main_menu")
     )
-    return InlineKeyboardMarkup(inline_keyboard=[row])
+    rows.append(row)
+    return InlineKeyboardMarkup(inline_keyboard=rows)

@@ -35,4 +35,8 @@ fi
 
 echo "  🚀 Bot ishga tushmoqda..."
 echo ""
-python3 bot.py
+if [ -x "./venv/bin/python" ]; then
+    ./venv/bin/python bot.py
+else
+    python3 bot.py
+fi
