@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: v-muzik-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: CACHE_TTL_SECONDS
+        value: "600"
+      - key: RESULTS_PER_PAGE
+        value: "6"

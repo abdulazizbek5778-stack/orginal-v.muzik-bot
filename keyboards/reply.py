@@ -3,11 +3,15 @@ from locales import t
 
 
 def main_menu_keyboard(lang: str) -> ReplyKeyboardMarkup:
-    """Asosiy menyu tugmalari (2 ustunli zamonaviy ko'rinish)."""
+    """Asosiy menyu tugmalari (zamonaviy 2 ustunli ko'rinish)."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [
                 KeyboardButton(text=t(lang, "menu_search")),
+                KeyboardButton(text=t(lang, "menu_top")),
+            ],
+            [
+                KeyboardButton(text=t(lang, "menu_favorites")),
                 KeyboardButton(text=t(lang, "menu_add")),
             ],
             [

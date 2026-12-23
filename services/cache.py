@@ -32,3 +32,11 @@ class TTLCache:
             oldest_key = min(self._store, key=lambda k: self._store[k][0])
             self._store.pop(oldest_key, None)
         self._store[normalized] = (time.monotonic() + self.ttl_seconds, value)
+
+    def clear_expired(self) -> int:
+        """Muddati tugagan kesh yozuvlarini tozalaydi (30 kunlik barqarorlik uchun)."""
+        now = time.monotonic()
+        expired = [k for k, (exp, _) in self._store.items() if now > exp]
+        for k in expired:
+            self._store.pop(k, None)
+        return len(expired)

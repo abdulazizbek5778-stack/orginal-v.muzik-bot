@@ -1,0 +1,15 @@
+[Unit]
+Description=V.Muzik Telegram Bot (24/7)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/v.muzik
+ExecStart=/opt/v.muzik/venv/bin/python /opt/v.muzik/bot.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

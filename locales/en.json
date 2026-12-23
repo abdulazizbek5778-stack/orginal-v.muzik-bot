@@ -4,6 +4,8 @@
   "welcome": "🎧 <b>Welcome, {name}!</b>\n\n🎵 Send any <b>artist name</b> or <b>song title</b> — I'll send <b>full tracks</b>.\n🎙 Hold <b>Voice</b> to play music or speak a song name — Shazam & voice search will find it right away!\n📲 Paste a link from <b>Instagram, Telegram, TikTok, or YouTube</b> — get both the video and the full song (up to 10,000 MB).\n🎤 Turn any song into <b>Karaoke</b> in one tap!",
   "help": "ℹ️ <b>How to use this bot</b>\n\n1️⃣ <b>🔍 Search</b> — type an artist name or song title.\n2️⃣ <b>🎙 Voice (Shazam + Speech)</b> — record music playing nearby or say the song name.\n3️⃣ <b>🔗 Instagram / Telegram / TikTok / YouTube</b> — paste a link to get video + full track (up to 10,000 MB).\n4️⃣ <b>🎤 Karaoke</b> — tap Karaoke under any song.\n5️⃣ <b>➕ Add Music</b> — save your own audio tracks.\n\n🛠 <b>Commands:</b>\n/start — Main menu\n/language — Change language\n/help — Show help",
   "menu_search": "🔍 Search Music",
+  "menu_top": "🔥 Top Hits",
+  "menu_favorites": "❤️ Favorites",
   "menu_add": "➕ Add Music",
   "menu_library": "🎼 Saved Music",
   "menu_lang": "🌐 Language",
@@ -19,6 +21,7 @@
   "btn_more": "🔄 More results",
   "btn_artist_tracks": "👤 More by this artist",
   "btn_karaoke": "🎤 Karaoke (instrumental)",
+  "btn_save_fav": "❤️ Save",
   "btn_main_menu": "🏠 Main Menu",
   "btn_cancel": "❌ Cancel",
   "btn_skip": "⏭ Skip",
@@ -54,5 +57,11 @@
   "library_header": "🎼 <b>Saved Music</b> ({total} tracks):\n\n👇 Select a track to play:",
   "library_empty": "🎼 <b>Saved music list is empty.</b>\n\n➕ Tap <b>«Add Music»</b> to add the first track!",
   "deleted_ok": "🗑 Track deleted!",
+  "top_loading": "🔥 <b>Loading trending hits...</b>",
+  "top_title": "🔥 Top Hits",
+  "fav_saved": "❤️ Saved to your favorites!",
+  "fav_header": "❤️ <b>Your Favorite Tracks</b> ({total} tracks):\n\n👇 Select a track to play:",
+  "fav_empty": "❤️ <b>Your favorites list is empty.</b>\n\n🎧 Play any song and tap <b>«❤️ Save»</b> underneath!",
+  "fav_deleted": "🗑 Removed from favorites!",
   "main_menu_text": "🏠 <b>Main Menu</b>\nType an artist name or choose an option:"
 }

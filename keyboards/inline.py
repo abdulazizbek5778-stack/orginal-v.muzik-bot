@@ -113,6 +113,12 @@ def audio_player_keyboard(
                     callback_data=f"karaoke:{search_id}:{track_idx}",
                 ),
                 InlineKeyboardButton(
+                    text=t(lang, "btn_save_fav"),
+                    callback_data=f"fav:{search_id}:{track_idx}",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
                     text=t(lang, "btn_artist_tracks"),
                     callback_data=f"artist:{search_id}:{track_idx}",
                 ),
@@ -127,6 +133,56 @@ def audio_player_keyboard(
                     callback_data="main_menu",
                 ),
             ],
+        ]
+    )
+
+
+def favorites_keyboard(
+    tracks: list[dict],
+    lang: str,
+    offset: int,
+    total: int,
+    page_size: int = 8,
+) -> InlineKeyboardMarkup:
+    """Sevimli musiqalar ro'yxati uchun inline tugmalar."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for tr in tracks:
+        label = f"❤️ {tr['artist']} — {tr['title']}"
+        if len(label) > 36:
+            label = label[:33] + "…"
+        rows.append(
+            [InlineKeyboardButton(text=label, callback_data=f"fav_play:{tr['id']}")]
+        )
+
+    footer: list[InlineKeyboardButton] = []
+    if offset + len(tracks) < total:
+        footer.append(
+            InlineKeyboardButton(
+                text=t(lang, "btn_more"),
+                callback_data=f"fav_more:{offset + page_size}",
+            )
+        )
+    footer.append(
+        InlineKeyboardButton(text=t(lang, "btn_main_menu"), callback_data="main_menu")
+    )
+    rows.append(footer)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def favorite_track_keyboard(fav_id: int, lang: str) -> InlineKeyboardMarkup:
+    """Sevimli audio ostidagi tugmalar."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=t(lang, "btn_delete"),
+                    callback_data=f"fav_del:{fav_id}",
+                ),
+                InlineKeyboardButton(
+                    text=t(lang, "btn_main_menu"),
+                    callback_data="main_menu",
+                ),
+            ]
         ]
     )
 

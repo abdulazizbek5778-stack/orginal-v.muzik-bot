@@ -11,7 +11,7 @@ import shutil
 
 from aiogram import Router, F
 from aiogram.enums import ChatAction
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     Message,
@@ -264,12 +264,22 @@ async def handle_link_message(
             for idx, file_path in enumerate(parts, start=1):
                 part_info = f"\n📦 <b>Qism {idx}/{total}</b>" if total > 1 else ""
                 v_caption = f"❤️ {html.escape(bot_tag)} orqali yuklab olindi 🚀{part_info}"
-                await message.answer_video(
-                    video=FSInputFile(file_path),
-                    caption=v_caption,
-                    supports_streaming=True,
-                    request_timeout=300,
-                )
+                for attempt in range(2):
+                    try:
+                        await message.answer_video(
+                            video=FSInputFile(file_path),
+                            caption=v_caption,
+                            supports_streaming=True,
+                            request_timeout=300,
+                        )
+                        break
+                    except TelegramRetryAfter as e:
+                        await asyncio.sleep(e.retry_after + 1)
+                    except TelegramNetworkError:
+                        if attempt == 0:
+                            await asyncio.sleep(2)
+                            continue
+                        raise
 
         # Video yuklash va Shazam aniqlashni BIR VAQTDA (parallel) bajaramiz — 2-3x tezroq!
         _, recognized = await asyncio.gather(

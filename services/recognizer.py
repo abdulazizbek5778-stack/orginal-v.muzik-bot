@@ -63,6 +63,7 @@ async def recognize_song_from_file(file_path: Path) -> RecognizedSong | None:
     Topilmasa None qaytaradi.
     """
     temp_dir = tempfile.mkdtemp(prefix="vmuzik_shazam_")
+    shazam = Shazam()
     try:
         sample_path = file_path
         ext = file_path.suffix.lower()
@@ -71,7 +72,6 @@ async def recognize_song_from_file(file_path: Path) -> RecognizedSong | None:
             candidate = Path(temp_dir) / "sample.mp3"
             sample_path = await asyncio.to_thread(_extract_sample_sync, file_path, candidate, 10)
 
-        shazam = Shazam()
         result = await asyncio.wait_for(shazam.recognize(str(sample_path)), timeout=15)
         track = (result or {}).get("track")
         if not track:
@@ -94,7 +94,39 @@ async def recognize_song_from_file(file_path: Path) -> RecognizedSong | None:
         logger.debug("Shazam recognize error: %s", exc)
         return None
     finally:
+        try:
+            await shazam.close()
+        except Exception:
+            pass
         shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+async def get_trending_chart(limit: int = 20) -> list[tuple[str, str]]:
+    """
+    O'zbekiston va jahondagi eng mashhur Shazam Top xitlarni qaytaradi: [(artist, title), ...].
+    """
+    shazam = Shazam()
+    try:
+        for country in ("UZ", "RU"):
+            try:
+                chart = await asyncio.wait_for(
+                    shazam.top_country_tracks(country, limit=limit),
+                    timeout=10,
+                )
+                if chart:
+                    return [(c.artist, c.title) for c in chart if c.title and c.artist]
+            except Exception:
+                continue
+        chart = await asyncio.wait_for(shazam.top_world_tracks(limit=limit), timeout=10)
+        return [(c.artist, c.title) for c in (chart or []) if c.title and c.artist]
+    except Exception as exc:
+        logger.debug("Trending chart fetch error: %s", exc)
+        return []
+    finally:
+        try:
+            await shazam.close()
+        except Exception:
+            pass
 
 
 def _transcribe_sync(voice_path: Path, lang_hint: str) -> str | None:

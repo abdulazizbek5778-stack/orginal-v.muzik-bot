@@ -7,9 +7,14 @@ class Database:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
 
+    def _connect(self):
+        return aiosqlite.connect(self.db_path, timeout=15.0)
+
     async def init(self) -> None:
-        """Jadvallarni yaratadi (agar mavjud bo'lmasa)."""
-        async with aiosqlite.connect(self.db_path) as db:
+        """Jadvallarni yaratadi va ko'p foydalanuvchi uchun WAL rejimini yoqadi."""
+        async with self._connect() as db:
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA synchronous=NORMAL")
             await db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -63,11 +68,25 @@ class Database:
                 )
                 """
             )
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS favorites (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    file_id TEXT NOT NULL,
+                    duration INTEGER,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, title, artist)
+                )
+                """
+            )
             await db.commit()
 
     async def get_user_language(self, user_id: int) -> str | None:
         """Foydalanuvchi tanlagan tilni qaytaradi; tanlanmagan bo'lsa None."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             async with db.execute(
                 "SELECT language FROM users WHERE user_id = ?",
                 (user_id,),
@@ -84,7 +103,7 @@ class Database:
     ) -> None:
         """Botga kirgan har bir foydalanuvchini bazaga qayd etadi va faolligini yangilaydi."""
         inc = 1 if count_request else 0
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             await db.execute(
                 """
                 INSERT INTO users (
@@ -104,7 +123,7 @@ class Database:
 
     async def get_stats(self) -> dict:
         """Bot foydalanuvchilari va faollik statistikasini qaytaradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             total_users = (await (await db.execute("SELECT COUNT(*) FROM users")).fetchone())[0]
             new_today = (
@@ -174,9 +193,82 @@ class Database:
                 "recent_users": recent_users,
             }
 
+    async def add_favorite(
+        self,
+        user_id: int,
+        title: str,
+        artist: str,
+        file_id: str,
+        duration: int | None = None,
+    ) -> int:
+        """Qo'shiqni foydalanuvchining sevimlilar ro'yxatiga saqlaydi."""
+        async with self._connect() as db:
+            cur = await db.execute(
+                """
+                INSERT INTO favorites (user_id, title, artist, file_id, duration)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, title, artist) DO UPDATE SET
+                    file_id = excluded.file_id,
+                    duration = COALESCE(excluded.duration, favorites.duration)
+                """,
+                (user_id, title.strip(), artist.strip(), file_id, duration),
+            )
+            await db.commit()
+            return cur.lastrowid
+
+    async def get_favorites(
+        self, user_id: int, limit: int = 8, offset: int = 0
+    ) -> tuple[list[dict], int]:
+        """Foydalanuvchining sevimli qo'shiqlari ro'yxatini qaytaradi."""
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            total = (
+                await (
+                    await db.execute(
+                        "SELECT COUNT(*) FROM favorites WHERE user_id = ?", (user_id,)
+                    )
+                ).fetchone()
+            )[0]
+            async with db.execute(
+                """
+                SELECT id, title, artist, file_id, duration
+                FROM favorites
+                WHERE user_id = ?
+                ORDER BY id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (user_id, limit, offset),
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()], total
+
+    async def get_favorite(self, user_id: int, fav_id: int) -> dict | None:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, title, artist, file_id, duration FROM favorites WHERE id = ? AND user_id = ?",
+                (fav_id, user_id),
+            ) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def delete_favorite(self, user_id: int, fav_id: int) -> bool:
+        async with self._connect() as db:
+            cur = await db.execute(
+                "DELETE FROM favorites WHERE id = ? AND user_id = ?",
+                (fav_id, user_id),
+            )
+            await db.commit()
+            return cur.rowcount > 0
+
+    async def maintenance(self) -> None:
+        """Uzoq muddatli barqarorlik uchun SQLite bazani optimallashtiradi."""
+        async with self._connect() as db:
+            await db.execute("PRAGMA optimize")
+            await db.commit()
+
     async def set_user_language(self, user_id: int, language: str) -> None:
         """Foydalanuvchi tilini bazaga saqlaydi yoki yangilaydi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             await db.execute(
                 """
                 INSERT INTO users (user_id, language, updated_at)
@@ -193,7 +285,7 @@ class Database:
         self, title: str, artist: str, file_id: str, added_by: int
     ) -> int:
         """Yangi musiqani bazaga saqlaydi va uning ID sini qaytaradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             cursor = await db.execute(
                 """
                 INSERT INTO custom_tracks (title, artist, file_id, added_by)
@@ -208,7 +300,7 @@ class Database:
         self, limit: int = 8, offset: int = 0
     ) -> tuple[list[dict], int]:
         """Saqlangan musiqalar ro'yxatini va umumiy sonini qaytaradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute("SELECT COUNT(*) FROM custom_tracks") as cur:
                 total = (await cur.fetchone())[0]
@@ -226,7 +318,7 @@ class Database:
 
     async def get_custom_track(self, track_id: int) -> dict | None:
         """ID bo'yicha bitta saqlangan musiqani qaytaradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
                 "SELECT id, title, artist, file_id, added_by FROM custom_tracks WHERE id = ?",
@@ -237,7 +329,7 @@ class Database:
 
     async def delete_custom_track(self, track_id: int, user_id: int) -> bool:
         """Foydalanuvchi o'zi qo'shgan musiqani o'chiradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             cur = await db.execute(
                 "DELETE FROM custom_tracks WHERE id = ? AND added_by = ?",
                 (track_id, user_id),
@@ -248,7 +340,7 @@ class Database:
     async def search_custom_tracks(self, query: str, limit: int = 5) -> list[dict]:
         """Saqlangan musiqalar ichidan ijrochi yoki nom bo'yicha qidiradi."""
         pattern = f"%{query.strip()}%"
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
                 """
@@ -264,7 +356,7 @@ class Database:
 
     async def get_cached_audio(self, cache_key: str) -> tuple[str, int | None] | None:
         """Doimiy keshdan Telegram file_id va davomiylikni qaytaradi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             async with db.execute(
                 "SELECT file_id, duration FROM cached_audio WHERE cache_key = ?",
                 (cache_key,),
@@ -276,7 +368,7 @@ class Database:
         self, cache_key: str, file_id: str, duration: int | None = None
     ) -> None:
         """Yuklangan audio file_id ni SQLite keshga saqlaydi."""
-        async with aiosqlite.connect(self.db_path) as db:
+        async with self._connect() as db:
             await db.execute(
                 """
                 INSERT INTO cached_audio (cache_key, file_id, duration, created_at)

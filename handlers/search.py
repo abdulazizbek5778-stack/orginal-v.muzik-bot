@@ -9,13 +9,21 @@ from pathlib import Path
 
 from aiogram import Router, F
 from aiogram.enums import ChatAction
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
+from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, FSInputFile, URLInputFile
 
 from config import Config
 from database import Database
-from keyboards import language_keyboard, tracks_keyboard, audio_player_keyboard
-from locales import t
+from keyboards import (
+    language_keyboard,
+    tracks_keyboard,
+    audio_player_keyboard,
+    favorites_keyboard,
+    favorite_track_keyboard,
+    main_menu_keyboard,
+)
+from locales import t, SUPPORTED_LANGUAGES
 from services import (
     MusicAPIService,
     MusicAPIError,
@@ -25,10 +33,13 @@ from services import (
     AudioDownloadError,
 )
 from services.karaoke import make_karaoke, KaraokeError, KARAOKE_AVAILABLE
-from services.recognizer import recognize_song_from_file, transcribe_voice_query
+from services.recognizer import recognize_song_from_file, transcribe_voice_query, get_trending_chart
 
 logger = logging.getLogger(__name__)
 router = Router()
+
+TOP_BUTTON_TEXTS = {t(lang, "menu_top") for lang in SUPPORTED_LANGUAGES}
+FAV_BUTTON_TEXTS = {t(lang, "menu_favorites") for lang in SUPPORTED_LANGUAGES}
 
 # Oxirgi 500 ta qidiruv natijasini saqlaydi (pagination va tugmalar barqaror ishlashi uchun)
 _MAX_SEARCH_CACHE = 500
@@ -301,7 +312,7 @@ async def _send_full_track(
             part_note = f"\n📦 <i>Qism {idx}/{total_parts}</i>" if total_parts > 1 else ""
             cap = build_caption(dur_int) + part_note
             kb = player_kb if idx == total_parts else None
-            while True:
+            for attempt in range(2):
                 try:
                     sent = await target_message.answer_audio(
                         audio=FSInputFile(file_path),
@@ -316,6 +327,11 @@ async def _send_full_track(
                     break
                 except TelegramRetryAfter as exc:
                     await asyncio.sleep(exc.retry_after + 1)
+                except TelegramNetworkError:
+                    if attempt == 0:
+                        await asyncio.sleep(2)
+                        continue
+                    raise
                 except TelegramBadRequest:
                     sent = await target_message.answer_audio(
                         audio=FSInputFile(file_path),
@@ -391,6 +407,178 @@ async def _send_full_track(
     finally:
         if temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@router.message(Command("top"))
+@router.message(F.text.in_(TOP_BUTTON_TEXTS))
+async def handle_top_hits(
+    message: Message,
+    db: Database,
+    music_api: MusicAPIService,
+    config: Config,
+) -> None:
+    """🔥 Top xitlar: bugungi eng mashhur qo'shiqlarni ko'rsatadi."""
+    lang = await db.get_user_language(message.from_user.id) or "uz"
+    wait_msg = await message.answer(t(lang, "top_loading"))
+
+    cached_top = music_api.cache.get("__top_hits__")
+    if cached_top is None:
+        pairs = await get_trending_chart(limit=15)
+        if pairs:
+            cached_top = [
+                TrackInfo(
+                    title=title,
+                    artist=artist,
+                    genre="Top Chart",
+                    year=None,
+                    album="Top Hits",
+                    duration_str="—",
+                    description=None,
+                    listen_url="",
+                )
+                for artist, title in pairs
+            ]
+        else:
+            # Zaxira: mashhur xitlar qidiruvi
+            cached_top = await music_api.search_tracks("Yulduz Usmonova")
+        if cached_top:
+            music_api.cache.set("__top_hits__", cached_top)
+
+    if not cached_top:
+        await wait_msg.edit_text(t(lang, "error_api"))
+        return
+
+    per_page = min(5, config.results_per_page)
+    page_tracks = cached_top[:per_page]
+    top_title = t(lang, "top_title")
+    search_id = _store_search(top_title, cached_top)
+    bot_username = await _get_bot_username(message.bot)
+
+    text = _format_results_text(
+        tracks=page_tracks,
+        query=top_title,
+        start_idx=1,
+        total=len(cached_top),
+        lang=lang,
+        bot_username=bot_username,
+    )
+    kb = tracks_keyboard(
+        tracks=page_tracks,
+        start_idx=1,
+        lang=lang,
+        search_id=search_id,
+        offset=0,
+        per_page=per_page,
+        total=len(cached_top),
+    )
+    await wait_msg.edit_text(text, reply_markup=kb, disable_web_page_preview=True)
+
+
+@router.message(Command("favorites"))
+@router.message(F.text.in_(FAV_BUTTON_TEXTS))
+async def handle_favorites_list(message: Message, db: Database) -> None:
+    """❤️ Sevimlilar: foydalanuvchi saqlagan qo'shiqlarni ko'rsatadi."""
+    lang = await db.get_user_language(message.from_user.id) or "uz"
+    tracks, total = await db.get_favorites(message.from_user.id, limit=8, offset=0)
+    if not tracks:
+        await message.answer(t(lang, "fav_empty"), reply_markup=main_menu_keyboard(lang))
+        return
+    await message.answer(
+        t(lang, "fav_header", total=total),
+        reply_markup=favorites_keyboard(tracks, lang, offset=0, total=total),
+    )
+
+
+@router.callback_query(F.data.startswith("fav:"))
+async def handle_save_favorite(callback: CallbackQuery, db: Database) -> None:
+    """Tinglanayotgan audio ostidagi '❤️ Saqlash' tugmasi."""
+    lang = await db.get_user_language(callback.from_user.id) or "uz"
+    audio = callback.message.audio if callback.message else None
+    if not audio:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
+
+    title = audio.title or "Unknown"
+    artist = audio.performer or "Unknown"
+    try:
+        _, search_id, idx_str = callback.data.split(":", 2)
+        cached = _get_search(search_id)
+        if cached:
+            idx = int(idx_str)
+            if 0 <= idx < len(cached[1]):
+                title = cached[1][idx].title
+                artist = cached[1][idx].artist
+    except Exception:
+        pass
+
+    await db.add_favorite(
+        user_id=callback.from_user.id,
+        title=title,
+        artist=artist,
+        file_id=audio.file_id,
+        duration=audio.duration,
+    )
+    await callback.answer(t(lang, "fav_saved"), show_alert=False)
+
+
+@router.callback_query(F.data.startswith("fav_more:"))
+async def handle_favorites_more(callback: CallbackQuery, db: Database) -> None:
+    lang = await db.get_user_language(callback.from_user.id) or "uz"
+    try:
+        offset = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
+    tracks, total = await db.get_favorites(callback.from_user.id, limit=8, offset=offset)
+    if not tracks:
+        await callback.answer(t(lang, "no_more_results"), show_alert=True)
+        return
+    await callback.message.edit_reply_markup(
+        reply_markup=favorites_keyboard(tracks, lang, offset=offset, total=total)
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("fav_play:"))
+async def handle_favorite_play(callback: CallbackQuery, db: Database) -> None:
+    lang = await db.get_user_language(callback.from_user.id) or "uz"
+    try:
+        fav_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
+    tr = await db.get_favorite(callback.from_user.id, fav_id)
+    if not tr:
+        await callback.answer(t(lang, "no_more_results"), show_alert=True)
+        return
+    await callback.message.answer_audio(
+        audio=tr["file_id"],
+        title=tr["title"],
+        performer=tr["artist"],
+        duration=tr.get("duration"),
+        caption=f"❤️ <b>{html.escape(tr['title'])}</b>\n👤 {html.escape(tr['artist'])}",
+        reply_markup=favorite_track_keyboard(fav_id, lang),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("fav_del:"))
+async def handle_favorite_delete(callback: CallbackQuery, db: Database) -> None:
+    lang = await db.get_user_language(callback.from_user.id) or "uz"
+    try:
+        fav_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
+        return
+    deleted = await db.delete_favorite(callback.from_user.id, fav_id)
+    if deleted:
+        try:
+            await callback.message.delete()
+        except TelegramBadRequest:
+            pass
+        await callback.answer(t(lang, "fav_deleted"), show_alert=True)
+    else:
+        await callback.answer(t(lang, "error_unknown"), show_alert=True)
 
 
 @router.message(F.text & ~F.text.startswith("/"))
